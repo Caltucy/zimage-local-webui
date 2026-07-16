@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Z-Image Local</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <section id="loginScreen" class="login-screen">
+    <form id="loginForm" class="login-panel">
+      <div class="brand-mark">Z</div>
+      <h1>Z-Image Local</h1>
+      <label for="passwordInput">访问密码</label>
+      <input id="passwordInput" name="password" type="password" autocomplete="current-password" required autofocus>
+      <button class="primary wide" type="submit">登录</button>
+      <p id="loginError" class="form-error" role="alert"></p>
+    </form>
+  </section>
+
+  <div id="appShell" class="app-shell" hidden>
+    <header class="app-header">
+      <div class="brand-block">
+        <span class="brand-mark small">Z</span>
+        <div>
+          <strong>Z-Image Local</strong>
+          <span>ncnn Vulkan</span>
+        </div>
+      </div>
+      <div class="header-actions">
+        <div id="serviceStatus" class="service-status" aria-live="polite">
+          <span class="status-dot"></span>
+          <span id="serviceStatusText">空闲</span>
+        </div>
+        <button id="logoutButton" class="ghost" type="button">退出</button>
+      </div>
+    </header>
+
+    <nav class="view-tabs" aria-label="主要功能">
+      <button class="view-tab active" type="button" data-view="text">文生图</button>
+      <button class="view-tab" type="button" data-view="inpaint">局部重绘</button>
+      <button class="view-tab" type="button" data-view="outpaint">扩图</button>
+      <button class="view-tab" type="button" data-view="history">历史</button>
+    </nav>
+
+    <main class="main-content">
+      <section id="textView" class="view active" data-view-panel="text">
+        <div class="section-heading">
+          <div>
+            <h2>文生图</h2>
+            <p>使用 Z-Image Turbo 创建一张新图片</p>
+          </div>
+        </div>
+        <form id="textForm" class="generation-form">
+          <label data-help="描述希望生成的画面内容、主体、环境、光线、材质和风格。">提示词
+            <textarea id="textPrompt" name="prompt" rows="5" maxlength="2000" required placeholder="描述画面内容、光线、材质和风格"></textarea>
+          </label>
+          <div class="form-grid four">
+            <label data-help="选择常用宽高组合；手动修改宽或高后会自动切换为自定义。">尺寸预设
+              <select id="textSizePreset" name="size_preset">
+                <option value="512x512">512 x 512 方形</option>
+                <option value="768x768">768 x 768 方形</option>
+                <option value="1024x1024">1024 x 1024 方形</option>
+                <option value="768x512">768 x 512 横向</option>
+                <option value="512x768">512 x 768 纵向</option>
+                <option value="1024x576">1024 x 576 宽屏</option>
+                <option value="576x1024">576 x 1024 纵向</option>
+                <option value="custom">自定义</option>
+              </select>
+            </label>
+            <label data-help="输出图片的宽度，单位为像素；必须为 16 的倍数。">宽度
+              <input id="textWidth" name="width" type="number" min="256" max="2048" step="16" value="512" required>
+            </label>
+            <label data-help="输出图片的高度，单位为像素；必须为 16 的倍数。">高度
+              <input id="textHeight" name="height" type="number" min="256" max="2048" step="16" value="512" required>
+            </label>
+            <label data-help="相同参数和 Seed 可复现近似结果；留空时由后端随机生成。">Seed
+              <input name="seed" type="number" min="0" max="4294967295" placeholder="随机">
+            </label>
+          </div>
+          <p id="textSizeValidation" class="inline-validation" role="alert"></p>
+          <details class="advanced-settings">
+            <summary>高级设置</summary>
+            <div class="form-grid three">
+              <label data-help="描述不希望出现在结果中的内容；可留空。">负面提示词
+                <input name="negative_prompt" maxlength="2000" placeholder="可选">
+              </label>
+              <label data-help="去噪迭代次数；留空使用 ncnn 自动值，数值越高通常越慢。">步数
+                <input name="steps" type="number" min="1" max="30" placeholder="自动">
+              </label>
+              <label data-help="选择执行推理的设备；CPU 模式会明显更慢。">GPU
+                <select name="gpu_id">
+                  <option value="0">GPU 0</option>
+                  <option value="-1">CPU</option>
+                </select>
+              </label>
+            </div>
+          </details>
+          <button id="textSubmit" class="primary wide" type="submit">开始生成</button>
+        </form>
+      </section>
+
+      <section id="inpaintView" class="view" data-view-panel="inpaint" hidden>
+        <div class="section-heading">
+          <div>
+            <h2>局部重绘</h2>
+            <p>白色 Mask 区域将被重新生成</p>
+          </div>
+          <label class="file-button" for="imageInput">选择图片</label>
+          <input id="imageInput" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+        </div>
+
+        <form id="inpaintForm" class="editor-layout">
+          <div class="canvas-section">
+            <div id="emptyEditor" class="empty-editor">
+              <label for="imageInput">上传原图开始绘制 Mask</label>
+            </div>
+            <div id="editorWorkspace" hidden>
+              <div class="mask-toolbar" role="toolbar" aria-label="Mask 工具">
+                <div class="tool-group">
+                  <button type="button" class="tool-button active" data-tool="brush" aria-pressed="true">画笔</button>
+                  <button type="button" class="tool-button" data-tool="eraser" aria-pressed="false">橡皮擦</button>
+                </div>
+                <div class="tool-group compact">
+                  <button id="undoButton" type="button" title="撤销" aria-label="撤销">&#8630;</button>
+                  <button id="redoButton" type="button" title="重做" aria-label="重做">&#8631;</button>
+                  <button id="invertButton" type="button">反选</button>
+                  <button id="clearMaskButton" type="button">清空</button>
+                </div>
+                <label class="range-control">画笔
+                  <input id="brushSize" type="range" min="4" max="256" value="64">
+                  <output id="brushSizeValue">64</output>
+                </label>
+                <label class="range-control">遮罩
+                  <input id="overlayOpacity" type="range" min="10" max="80" value="45">
+                  <output id="overlayOpacityValue">45%</output>
+                </label>
+              </div>
+              <div class="canvas-wrap">
+                <canvas id="editorCanvas"></canvas>
+              </div>
+              <div id="imageMeta" class="image-meta"></div>
+            </div>
+          </div>
+
+          <aside class="inpaint-controls">
+            <label data-help="描述白色 Mask 区域重新生成后的内容。">提示词
+              <textarea id="inpaintPrompt" name="prompt" rows="5" maxlength="2000" required placeholder="描述 Mask 区域完成后的内容"></textarea>
+            </label>
+            <div class="form-grid two">
+              <label data-help="相同参数和 Seed 可复现近似结果；留空时随机生成。">Seed
+                <input name="seed" type="number" min="0" max="4294967295" placeholder="随机">
+              </label>
+              <label data-help="Mask 智能裁剪区域送入模型前的最长边上限。">局部最长边
+                <select name="max_side">
+                  <option value="512">512</option>
+                  <option value="768">768</option>
+                  <option value="1024" selected>1024</option>
+                </select>
+              </label>
+            </div>
+            <details class="advanced-settings">
+              <summary>高级设置</summary>
+              <div class="stacked-settings">
+                <label data-help="描述不希望出现在重绘区域中的内容；可留空。">负面提示词
+                  <input name="negative_prompt" maxlength="2000" placeholder="可选">
+                </label>
+                <div class="form-grid two">
+                  <label data-help="去噪迭代次数；留空使用 ncnn 自动值。">步数
+                    <input name="steps" type="number" min="1" max="30" placeholder="自动">
+                  </label>
+                  <label data-help="选择执行推理的设备；CPU 模式会明显更慢。">GPU
+                    <select name="gpu_id"><option value="0">GPU 0</option><option value="-1">CPU</option></select>
+                  </label>
+                  <label data-help="向外扩大白色重绘区域，减少边缘漏改，范围 0–64 像素。">Mask 扩张
+                    <input name="expand_px" type="number" min="0" max="64" value="12">
+                  </label>
+                  <label data-help="柔化新旧图像的合成边缘，范围 0–64 像素。">边缘羽化
+                    <input name="feather_px" type="number" min="0" max="64" value="8">
+                  </label>
+                  <label data-help="在 Mask 包围盒周围额外保留的上下文比例，范围 0–100%。">裁剪 Padding
+                    <input name="padding_pct" type="number" min="0" max="100" value="25">
+                  </label>
+                </div>
+              </div>
+            </details>
+            <button class="primary wide" type="submit">开始重绘</button>
+          </aside>
+        </form>
+      </section>
+
+      <section id="outpaintView" class="view" data-view-panel="outpaint" hidden>
+        <div class="section-heading">
+          <div>
+            <h2>扩图</h2>
+            <p>向原图四周扩展画布并生成新的内容</p>
+          </div>
+          <label class="file-button" for="outpaintImageInput">选择图片</label>
+          <input id="outpaintImageInput" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+        </div>
+
+        <form id="outpaintForm" class="outpaint-layout">
+          <div class="outpaint-preview-panel">
+            <div id="outpaintEmpty" class="empty-editor">
+              <label for="outpaintImageInput">上传原图开始扩图</label>
+            </div>
+            <div id="outpaintPreviewWrap" class="outpaint-preview" hidden>
+              <img id="outpaintPreview" alt="扩图原图预览">
+            </div>
+            <div class="outpaint-size-row" data-help="结果宽度等于原图宽度加左侧和右侧扩展；结果高度等于原图高度加顶部和底部扩展。">
+              <span id="outpaintSize" aria-live="polite">尚未选择图片</span>
+            </div>
+          </div>
+
+          <aside class="outpaint-controls">
+            <label data-help="描述扩展区域中希望延续或新增的画面内容。">提示词
+              <textarea name="prompt" rows="5" maxlength="2000" required placeholder="描述画面向外延伸后的内容"></textarea>
+            </label>
+            <div class="form-grid two">
+              <label data-help="在原图左侧增加的像素数，范围 0–1024。">左侧扩展
+                <input name="left" type="number" min="0" max="1024" value="128" required>
+              </label>
+              <label data-help="在原图顶部增加的像素数，范围 0–1024。">顶部扩展
+                <input name="top" type="number" min="0" max="1024" value="128" required>
+              </label>
+              <label data-help="在原图右侧增加的像素数，范围 0–1024。">右侧扩展
+                <input name="right" type="number" min="0" max="1024" value="128" required>
+              </label>
+              <label data-help="在原图底部增加的像素数，范围 0–1024。">底部扩展
+                <input name="bottom" type="number" min="0" max="1024" value="128" required>
+              </label>
+            </div>
+            <label data-help="相同参数和 Seed 可复现近似结果；留空时随机生成。">Seed
+              <input name="seed" type="number" min="0" max="4294967295" placeholder="随机">
+            </label>
+            <details class="advanced-settings">
+              <summary>高级设置</summary>
+              <div class="stacked-settings">
+                <label data-help="描述不希望出现在扩展区域中的内容；可留空。">负面提示词
+                  <input name="negative_prompt" maxlength="2000" placeholder="可选">
+                </label>
+                <div class="form-grid two">
+                  <label data-help="去噪迭代次数；留空使用 ncnn 自动值。">步数
+                    <input name="steps" type="number" min="1" max="30" placeholder="自动">
+                  </label>
+                  <label data-help="选择执行推理的设备；CPU 模式会明显更慢。">GPU
+                    <select name="gpu_id"><option value="0">GPU 0</option><option value="-1">CPU</option></select>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <p id="outpaintValidation" class="inline-validation" role="alert"></p>
+            <button id="outpaintSubmit" class="primary wide" type="submit" disabled>开始扩图</button>
+          </aside>
+        </form>
+      </section>
+
+      <section id="historyView" class="view" data-view-panel="history" hidden>
+        <div class="section-heading">
+          <div>
+            <h2>生成历史</h2>
+            <p>原图、Mask、参数和结果保存在本机</p>
+          </div>
+          <button id="clearHistoryButton" class="danger-outline" type="button">清空历史</button>
+        </div>
+        <div id="historyEmpty" class="empty-state" hidden>暂无生成记录</div>
+        <div id="historyGrid" class="history-grid"></div>
+      </section>
+    </main>
+
+    <aside id="jobPanel" class="job-panel" hidden aria-live="polite">
+      <div class="job-panel-header">
+        <div>
+          <strong id="jobTitle">生成任务</strong>
+          <span id="jobPhase">排队中</span>
+        </div>
+        <button id="cancelJobButton" class="danger-outline" type="button">取消</button>
+      </div>
+      <div class="progress-track"><div id="jobProgress" class="progress-value"></div></div>
+      <p id="jobMessage"></p>
+    </aside>
+  </div>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>
