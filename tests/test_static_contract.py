@@ -12,6 +12,17 @@ def test_index_exposes_login_tabs_canvas_and_job_status():
         "loginForm",
         "appShell",
         "textForm",
+        "poseForm",
+        "poseCanvas",
+        "poseSubmit",
+        "poseStrength",
+        "poseWidth",
+        "poseHeight",
+        "poseUndo",
+        "poseRedo",
+        "poseMirror",
+        "poseReset",
+        "poseScale",
         "inpaintForm",
         "outpaintForm",
         "outpaintImageInput",
@@ -24,6 +35,7 @@ def test_index_exposes_login_tabs_canvas_and_job_status():
     ):
         assert f'id="{element_id}"' in html
     assert 'data-view="text"' in html
+    assert 'data-view="pose"' in html
     assert 'data-view="inpaint"' in html
     assert 'data-view="outpaint"' in html
     assert 'data-view="history"' in html
@@ -62,11 +74,13 @@ def test_parameter_help_is_accessible_by_description_hover_and_focus():
 
 
 def test_frontend_script_calls_public_api_and_supports_mask_history():
+    html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
     script = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
 
     for endpoint in (
         "/api/auth/login",
         "/api/jobs/text",
+        "/api/jobs/pose",
         "/api/jobs/inpaint",
         "/api/jobs/outpaint",
         "/api/jobs/",
@@ -81,6 +95,13 @@ def test_frontend_script_calls_public_api_and_supports_mask_history():
     assert "updateOutpaintSize" in script
     assert "jobKindNames" in script
     assert 'outpaint: "扩图"' in script
+    assert 'pose: "姿势控制"' in script
+    assert "new PoseControl.PoseEditor" in script
+    assert "controlnet_ready" in script
+    assert "loadPoseFromHistory" in script
+    assert "/files/control" in script
+    assert "/pose" in script
+    assert '<script src="/static/pose-editor.js" defer></script>' in html
     assert "const eventSource = new EventSource" in script
     assert "state.eventSource === eventSource" in script
 
@@ -110,6 +131,20 @@ def test_mobile_tabs_never_show_a_vertical_scrollbar():
     css = (ROOT / "static" / "styles.css").read_text(encoding="utf-8")
 
     assert "overflow-y: hidden" in css
+
+
+def test_pose_editor_has_stable_responsive_canvas_contract():
+    css = (ROOT / "static" / "styles.css").read_text(encoding="utf-8")
+    script = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
+
+    assert ".pose-editor-layout" in css
+    assert ".pose-canvas-wrap" in css
+    assert "#poseCanvas" in css
+    assert "aspect-ratio:" in css
+    assert "--pose-ratio" in css
+    assert 'setProperty("--pose-ratio"' in script
+    assert "touch-action: none" in css
+    assert "@media (max-width: 900px)" in css
 
 
 def test_mask_preview_uses_mask_value_as_alpha_for_brush_and_eraser():

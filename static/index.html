@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Z-Image Local</title>
   <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/pose-editor.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
 <body>
@@ -39,6 +40,7 @@
 
     <nav class="view-tabs" aria-label="主要功能">
       <button class="view-tab active" type="button" data-view="text">文生图</button>
+      <button class="view-tab" type="button" data-view="pose">姿势控制</button>
       <button class="view-tab" type="button" data-view="inpaint">局部重绘</button>
       <button class="view-tab" type="button" data-view="outpaint">扩图</button>
       <button class="view-tab" type="button" data-view="history">历史</button>
@@ -98,6 +100,91 @@
             </div>
           </details>
           <button id="textSubmit" class="primary wide" type="submit">开始生成</button>
+        </form>
+      </section>
+
+      <section id="poseView" class="view" data-view-panel="pose" hidden>
+        <div class="section-heading">
+          <div>
+            <h2>姿势控制</h2>
+            <p>OpenPose ControlNet</p>
+          </div>
+        </div>
+
+        <form id="poseForm" class="pose-editor-layout">
+          <div class="pose-workspace">
+            <div class="pose-toolbar" role="toolbar" aria-label="姿势编辑工具">
+              <div class="tool-group">
+                <button id="poseJointMode" class="tool-button active" type="button" data-pose-mode="joint" aria-pressed="true">关节</button>
+                <button id="posePersonMode" class="tool-button" type="button" data-pose-mode="person" aria-pressed="false">整体</button>
+              </div>
+              <div class="tool-group compact">
+                <button id="poseUndo" type="button" title="撤销" aria-label="撤销" disabled>&#8630;</button>
+                <button id="poseRedo" type="button" title="重做" aria-label="重做" disabled>&#8631;</button>
+                <button id="poseMirror" type="button">镜像</button>
+                <button id="poseReset" type="button">重置</button>
+              </div>
+              <label class="range-control">缩放
+                <input id="poseScale" type="range" min="50" max="150" value="100">
+                <output id="poseScaleValue">100%</output>
+              </label>
+            </div>
+            <div id="poseCanvasWrap" class="pose-canvas-wrap" style="--pose-aspect: 2 / 3; --pose-ratio: 0.666667">
+              <canvas id="poseCanvas" width="512" height="768" tabindex="0" aria-label="可编辑人物姿势"></canvas>
+            </div>
+            <div id="poseMeta" class="image-meta">512 x 768 px</div>
+          </div>
+
+          <aside class="pose-controls">
+            <label data-help="描述人物、服装、环境、镜头和画面风格；姿势由左侧骨架控制。">提示词
+              <textarea id="posePrompt" name="prompt" rows="5" maxlength="2000" required placeholder="描述人物和画面内容"></textarea>
+            </label>
+            <div class="form-grid two">
+              <label data-help="选择常用宽高组合；手动修改宽或高后切换为自定义。">尺寸预设
+                <select id="poseSizePreset" name="size_preset">
+                  <option value="512x768">512 x 768 纵向</option>
+                  <option value="768x1024">768 x 1024 纵向</option>
+                  <option value="512x512">512 x 512 方形</option>
+                  <option value="768x768">768 x 768 方形</option>
+                  <option value="768x512">768 x 512 横向</option>
+                  <option value="1024x576">1024 x 576 宽屏</option>
+                  <option value="custom">自定义</option>
+                </select>
+              </label>
+              <label data-help="相同参数和 Seed 可复现近似结果；留空时随机生成。">Seed
+                <input name="seed" type="number" min="0" max="4294967295" placeholder="随机">
+              </label>
+              <label data-help="输出图片宽度；必须为 16 的倍数。">宽度
+                <input id="poseWidth" name="width" type="number" min="256" max="2048" step="16" value="512" required>
+              </label>
+              <label data-help="输出图片高度；必须为 16 的倍数。">高度
+                <input id="poseHeight" name="height" type="number" min="256" max="2048" step="16" value="768" required>
+              </label>
+            </div>
+            <label class="range-control" data-help="控制结果服从骨架的程度；过高可能使姿态僵硬。">控制强度
+              <input id="poseStrength" name="control_strength" type="range" min="0" max="1.5" step="0.05" value="0.75">
+              <output id="poseStrengthValue">0.75</output>
+            </label>
+            <details class="advanced-settings">
+              <summary>高级设置</summary>
+              <div class="stacked-settings">
+                <label data-help="描述不希望出现在结果中的内容；可留空。">负面提示词
+                  <input name="negative_prompt" maxlength="2000" placeholder="可选">
+                </label>
+                <div class="form-grid two">
+                  <label data-help="去噪迭代次数；留空使用 ncnn 自动值。">步数
+                    <input name="steps" type="number" min="1" max="30" placeholder="自动">
+                  </label>
+                  <label data-help="选择执行推理的设备；CPU 模式会明显更慢。">GPU
+                    <select name="gpu_id"><option value="0">GPU 0</option><option value="-1">CPU</option></select>
+                  </label>
+                </div>
+              </div>
+            </details>
+            <p id="poseRuntimeWarning" class="pose-runtime-warning" role="alert" hidden>ControlNet 模型不可用</p>
+            <p id="poseValidation" class="inline-validation" role="alert"></p>
+            <button id="poseSubmit" class="primary wide" type="submit" disabled>按姿势生成</button>
+          </aside>
         </form>
       </section>
 

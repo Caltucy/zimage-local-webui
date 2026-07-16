@@ -20,10 +20,13 @@ const state = {
   outpaintFile: null,
   outpaintWidth: 0,
   outpaintHeight: 0,
+  poseEditor: null,
+  controlnetReady: false,
 };
 
 const jobKindNames = {
   text: "文生图",
+  pose: "姿势控制",
   inpaint: "局部重绘",
   outpaint: "扩图",
 };
@@ -176,6 +179,66 @@ async function submitText(event) {
   };
   try {
     const job = await api("/api/jobs/text", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    watchJob(job);
+  } catch (error) {
+    showToast(error.message);
+  }
+}
+
+function updatePoseSizeState() {
+  const width = Number($("#poseWidth").value);
+  const height = Number($("#poseHeight").value);
+  const message = validateGenerationSize(width, height);
+  $("#poseValidation").textContent = message;
+  $("#poseSubmit").disabled = Boolean(message) || !state.controlnetReady;
+  $("#poseRuntimeWarning").hidden = state.controlnetReady;
+  if (!message && state.poseEditor) {
+    state.poseEditor.setOutputSize(width, height);
+    $("#poseCanvasWrap").style.setProperty("--pose-aspect", width + " / " + height);
+    $("#poseCanvasWrap").style.setProperty("--pose-ratio", String(width / height));
+    $("#poseMeta").textContent = width + " x " + height + " px";
+  }
+  return !message;
+}
+
+function syncPoseSizePreset(source) {
+  const preset = $("#poseSizePreset");
+  if (source === "preset" && preset.value !== "custom") {
+    const [width, height] = preset.value.split("x").map(Number);
+    $("#poseWidth").value = width;
+    $("#poseHeight").value = height;
+  } else if (source === "dimensions") {
+    preset.value = "custom";
+  }
+  updatePoseSizeState();
+}
+
+function updatePoseToolbar(editorState) {
+  $("#poseUndo").disabled = !editorState.canUndo;
+  $("#poseRedo").disabled = !editorState.canRedo;
+}
+
+async function submitPose(event) {
+  event.preventDefault();
+  if (!updatePoseSizeState() || !state.controlnetReady) return;
+  const values = new FormData(event.currentTarget);
+  const payload = {
+    pose: state.poseEditor.getDocument(),
+    prompt: values.get("prompt"),
+    negative_prompt: values.get("negative_prompt") || "",
+    width: Number(values.get("width")),
+    height: Number(values.get("height")),
+    control_strength: Number(values.get("control_strength")),
+    seed: nullableNumber(values, "seed"),
+    steps: nullableNumber(values, "steps"),
+    gpu_id: Number(values.get("gpu_id")),
+  };
+  try {
+    const job = await api("/api/jobs/pose", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
@@ -517,6 +580,8 @@ async function refreshServiceStatus() {
   if (!state.authenticated) return;
   try {
     const status = await api("/api/status");
+    state.controlnetReady = Boolean(status.controlnet_ready);
+    updatePoseSizeState();
     const container = $("#serviceStatus");
     if (status.running) {
       container.classList.add("busy");
@@ -586,6 +651,20 @@ function historyItem(job) {
       rawLink.textContent = "模型原图";
       actions.append(rawLink);
     }
+    if (job.kind === "pose") {
+      const controlLink = document.createElement("a");
+      controlLink.href = "/api/jobs/" + job.id + "/files/control";
+      controlLink.download = "";
+      controlLink.textContent = "控制图";
+      actions.append(controlLink);
+    }
+  }
+  if (job.kind === "pose") {
+    const loadPose = document.createElement("button");
+    loadPose.type = "button";
+    loadPose.textContent = "载入姿势";
+    loadPose.addEventListener("click", () => loadPoseFromHistory(job));
+    actions.append(loadPose);
   }
   const remove = document.createElement("button");
   remove.type = "button";
@@ -604,6 +683,37 @@ function historyItem(job) {
   body.append(prompt, meta, actions);
   article.append(preview, body);
   return article;
+}
+
+async function loadPoseFromHistory(job) {
+  let pose;
+  try {
+    pose = await api("/api/jobs/" + job.id + "/pose");
+  } catch (error) {
+    showToast(error.message);
+    return;
+  }
+  if (!PoseControl.validDocument(pose)) {
+    if (confirm("姿势数据无效，是否重置为默认姿势？")) {
+      state.poseEditor.loadDocument(PoseControl.DEFAULT_POSE);
+      switchView("pose");
+    }
+    return;
+  }
+  state.poseEditor.loadDocument(pose);
+  const form = $("#poseForm");
+  $("#posePrompt").value = job.params.prompt || "";
+  form.elements.negative_prompt.value = job.params.negative_prompt || "";
+  form.elements.seed.value = job.params.seed ?? "";
+  form.elements.steps.value = job.params.steps ?? "";
+  form.elements.gpu_id.value = String(job.params.gpu_id ?? 0);
+  $("#poseWidth").value = job.params.width;
+  $("#poseHeight").value = job.params.height;
+  $("#poseSizePreset").value = "custom";
+  $("#poseStrength").value = job.params.control_strength;
+  $("#poseStrengthValue").textContent = String(job.params.control_strength);
+  syncPoseSizePreset("dimensions");
+  switchView("pose");
 }
 
 async function loadHistory() {
@@ -640,12 +750,41 @@ function bindEvents() {
   });
   $$(".view-tab").forEach((button) => button.addEventListener("click", () => switchView(button.dataset.view)));
   $("#textForm").addEventListener("submit", submitText);
+  $("#poseForm").addEventListener("submit", submitPose);
   $("#inpaintForm").addEventListener("submit", submitInpaint);
   $("#outpaintForm").addEventListener("submit", submitOutpaint);
   $("#textSizePreset").addEventListener("change", () => syncTextSizePreset("preset"));
   for (const input of [$("#textWidth"), $("#textHeight")]) {
     input.addEventListener("input", () => syncTextSizePreset("dimensions"));
   }
+  $("#poseSizePreset").addEventListener("change", () => syncPoseSizePreset("preset"));
+  for (const input of [$("#poseWidth"), $("#poseHeight")]) {
+    input.addEventListener("input", () => syncPoseSizePreset("dimensions"));
+  }
+  $$("[data-pose-mode]").forEach((button) => button.addEventListener("click", () => {
+    state.poseEditor.setMode(button.dataset.poseMode);
+    $$("[data-pose-mode]").forEach((item) => {
+      const active = item === button;
+      item.classList.toggle("active", active);
+      item.setAttribute("aria-pressed", String(active));
+    });
+  }));
+  $("#poseUndo").addEventListener("click", () => state.poseEditor.undo());
+  $("#poseRedo").addEventListener("click", () => state.poseEditor.redo());
+  $("#poseMirror").addEventListener("click", () => state.poseEditor.mirror());
+  $("#poseReset").addEventListener("click", () => state.poseEditor.reset());
+  $("#poseScale").addEventListener("input", (event) => {
+    $("#poseScaleValue").textContent = event.target.value + "%";
+    state.poseEditor.previewScale(Number(event.target.value));
+  });
+  $("#poseScale").addEventListener("change", () => {
+    state.poseEditor.commitScale();
+    $("#poseScale").value = 100;
+    $("#poseScaleValue").textContent = "100%";
+  });
+  $("#poseStrength").addEventListener("input", (event) => {
+    $("#poseStrengthValue").textContent = event.target.value;
+  });
   $("#imageInput").addEventListener("change", (event) => loadImageFile(event.target.files[0]));
   $("#outpaintImageInput").addEventListener("change", (event) => loadOutpaintFile(event.target.files[0]));
   for (const input of $$('#outpaintForm input[name="left"], #outpaintForm input[name="top"], #outpaintForm input[name="right"], #outpaintForm input[name="bottom"]')) {
@@ -690,10 +829,14 @@ function bindEvents() {
 }
 
 async function initialize() {
+  state.poseEditor = new PoseControl.PoseEditor($("#poseCanvas"), {
+    onChange: updatePoseToolbar,
+  });
   installParameterHelp();
   bindEvents();
   updateHistoryButtons();
   syncTextSizePreset("preset");
+  syncPoseSizePreset("preset");
   updateOutpaintSize();
   try {
     await api("/api/auth/session");

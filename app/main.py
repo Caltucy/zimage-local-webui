@@ -25,6 +25,7 @@ from .dimensions import (
     validate_output_size,
 )
 from .image_ops import ImageValidationError, decode_image, decode_mask, prepare_inpaint
+from .pose import PoseDocument, render_pose
 from .runner import JobRunner, NcnnExecutor
 from .storage import Database
 
@@ -42,6 +43,26 @@ class TextJobRequest(BaseModel):
     negative_prompt: str = Field(default="", max_length=2000)
     width: int = 512
     height: int = 512
+    seed: int | None = Field(default=None, ge=0, le=2**32 - 1)
+    steps: int | None = Field(default=None, ge=1, le=30)
+    gpu_id: int = Field(default=0, ge=-1, le=15)
+
+    @model_validator(mode="after")
+    def validate_dimensions(self):
+        try:
+            validate_generation_size(self.width, self.height)
+        except DimensionValidationError as error:
+            raise ValueError(str(error)) from error
+        return self
+
+
+class PoseJobRequest(BaseModel):
+    pose: PoseDocument
+    prompt: str = Field(min_length=1, max_length=2000)
+    negative_prompt: str = Field(default="", max_length=2000)
+    width: int = 512
+    height: int = 768
+    control_strength: float = Field(default=0.75, ge=0.0, le=1.5)
     seed: int | None = Field(default=None, ge=0, le=2**32 - 1)
     steps: int | None = Field(default=None, ge=1, le=30)
     gpu_id: int = Field(default=0, ge=-1, le=15)
@@ -127,7 +148,11 @@ def create_app(settings: Settings | None = None, *, runner=None) -> FastAPI:
     async def service_status(_: str = Depends(require_auth)):
         jobs = database.list_jobs()
         running = next((job for job in jobs if job["status"] == "running"), None)
-        return {"running": running, "queued": sum(job["status"] == "queued" for job in jobs)}
+        return {
+            "running": running,
+            "queued": sum(job["status"] == "queued" for job in jobs),
+            "controlnet_ready": settings.controlnet_ready,
+        }
 
     @app.post("/api/jobs/text", status_code=202)
     async def create_text_job(payload: TextJobRequest, _: str = Depends(require_auth)):
@@ -259,6 +284,45 @@ def create_app(settings: Settings | None = None, *, runner=None) -> FastAPI:
         await runner.wake()
         return job
 
+    @app.post("/api/jobs/pose", status_code=202)
+    async def create_pose_job(payload: PoseJobRequest, _: str = Depends(require_auth)):
+        missing = settings.missing_control_model_files
+        if missing:
+            raise HTTPException(
+                status_code=503,
+                detail="Missing ControlNet runtime files: " + ", ".join(missing),
+            )
+        prompt = payload.prompt.strip()
+        if not prompt:
+            raise HTTPException(status_code=422, detail="Prompt cannot be empty")
+        params = payload.model_dump(exclude={"pose"})
+        params["prompt"] = prompt
+        params["seed"] = (
+            params["seed"] if params["seed"] is not None else secrets.randbelow(2**32)
+        )
+        job_id = str(uuid.uuid4())
+        relative_directory = f"jobs/{job_id}"
+        job_dir = settings.data_dir / relative_directory
+        try:
+            job_dir.mkdir(parents=True)
+            (job_dir / "pose.json").write_text(
+                payload.pose.model_dump_json(indent=2),
+                encoding="utf-8",
+            )
+            render_pose(payload.pose, payload.width, payload.height).save(
+                job_dir / "control.png"
+            )
+        except Exception as error:
+            shutil.rmtree(job_dir, ignore_errors=True)
+            raise HTTPException(
+                status_code=500,
+                detail="Failed to render pose control image",
+            ) from error
+        job = database.create_job("pose", params, job_id)
+        job = database.update_job(job_id, directory=relative_directory)
+        await runner.wake()
+        return job
+
     @app.get("/api/jobs")
     async def list_jobs(_: str = Depends(require_auth)):
         return database.list_jobs()
@@ -328,7 +392,11 @@ def create_app(settings: Settings | None = None, *, runner=None) -> FastAPI:
         return Response(status_code=204)
 
     @app.get("/api/jobs/{job_id}/files/{kind}")
-    async def get_job_file(job_id: str, kind: Literal["input", "mask", "raw", "final"], _: str = Depends(require_auth)):
+    async def get_job_file(
+        job_id: str,
+        kind: Literal["input", "mask", "raw", "final", "control"],
+        _: str = Depends(require_auth),
+    ):
         job = database.get_job(job_id)
         if job is None:
             raise HTTPException(status_code=404, detail="Job not found")
@@ -337,6 +405,17 @@ def create_app(settings: Settings | None = None, *, runner=None) -> FastAPI:
         if not path.is_file():
             raise HTTPException(status_code=404, detail="File not found")
         return FileResponse(path, media_type="image/png", filename=f"{job_id}-{kind}.png")
+
+    @app.get("/api/jobs/{job_id}/pose")
+    async def get_job_pose(job_id: str, _: str = Depends(require_auth)):
+        job = database.get_job(job_id)
+        if job is None or job["kind"] != "pose":
+            raise HTTPException(status_code=404, detail="Pose not found")
+        directory = safe_job_directory(job["directory"])
+        path = directory / "pose.json"
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="Pose not found")
+        return json.loads(path.read_text(encoding="utf-8"))
 
     app.mount("/static", StaticFiles(directory=settings.static_dir), name="static")
 

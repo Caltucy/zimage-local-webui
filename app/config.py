@@ -4,6 +4,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
+CONTROL_MODEL_FILES = (
+    "z_image_control_refiner.ncnn.bin",
+    "z_image_control_refiner.ncnn.param",
+    "z_image_control_unified.ncnn.bin",
+    "z_image_control_unified.ncnn.param",
+)
+
+
 @dataclass(frozen=True)
 class Settings:
     root: Path
@@ -12,6 +20,7 @@ class Settings:
     ncnn_dir: Path
     executable_path: Path
     model_dir: Path
+    control_model_dir: Path
     database_path: Path
     password_config_path: Path
     max_upload_bytes: int = 25 * 1024 * 1024
@@ -33,6 +42,7 @@ class Settings:
             ncnn_dir=ncnn_dir,
             executable_path=ncnn_dir / "zimage-ncnn-vulkan.exe",
             model_dir=ncnn_dir / "z-image-turbo",
+            control_model_dir=ncnn_dir / "z-image-control",
             database_path=data_dir / "zimage.db",
             password_config_path=data_dir / "config.json",
         )
@@ -49,6 +59,7 @@ class Settings:
             ncnn_dir=ncnn_dir,
             executable_path=ncnn_dir / "zimage.exe",
             model_dir=ncnn_dir / "z-image-turbo",
+            control_model_dir=ncnn_dir / "z-image-control",
             database_path=data_dir / "zimage.db",
             password_config_path=data_dir / "config.json",
         )
@@ -56,6 +67,18 @@ class Settings:
     @property
     def jobs_dir(self) -> Path:
         return self.data_dir / "jobs"
+
+    @property
+    def missing_control_model_files(self) -> list[str]:
+        return [
+            name
+            for name in CONTROL_MODEL_FILES
+            if not (self.control_model_dir / name).is_file()
+        ]
+
+    @property
+    def controlnet_ready(self) -> bool:
+        return not self.missing_control_model_files
 
     def initialize_directories(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)

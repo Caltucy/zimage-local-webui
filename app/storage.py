@@ -21,7 +21,7 @@ JOB_FIELDS = {
 JOBS_SCHEMA = """
 CREATE TABLE jobs (
     id TEXT PRIMARY KEY,
-    kind TEXT NOT NULL CHECK(kind IN ('text', 'inpaint', 'outpaint')),
+    kind TEXT NOT NULL CHECK(kind IN ('text', 'inpaint', 'outpaint', 'pose')),
     status TEXT NOT NULL CHECK(status IN (
         'queued', 'running', 'succeeded', 'failed', 'cancelled', 'interrupted'
     )),
@@ -73,7 +73,7 @@ class Database:
             ).fetchone()
             if row is None:
                 connection.execute(JOBS_SCHEMA)
-            elif "'outpaint'" not in row["sql"]:
+            elif "'pose'" not in row["sql"]:
                 connection.executescript(
                     f"""
                     BEGIN IMMEDIATE;

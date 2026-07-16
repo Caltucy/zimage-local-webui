@@ -53,6 +53,17 @@ def build_ncnn_command(executable: Path, job_dir: Path, job: dict) -> list[str]:
         command.extend(
             ["-x", f"{params['left']},{params['top']},{params['right']},{params['bottom']}"]
         )
+    elif job["kind"] == "pose":
+        command.extend(
+            [
+                "-c",
+                str(job_dir / "control.png"),
+                "-w",
+                str(params["control_strength"]),
+                "-s",
+                f"{params['width']},{params['height']}",
+            ]
+        )
     else:
         raise ValueError(f"Unsupported job kind: {job['kind']}")
     if params.get("steps") is not None:

@@ -92,6 +92,33 @@ def test_command_builder_uses_outpaint_expansion_in_left_top_right_bottom_order(
     assert "-k" not in command
 
 
+def test_command_builder_adds_pose_control_image_strength_and_size(workspace_tmp_path):
+    job = {
+        "kind": "pose",
+        "params": {
+            "prompt": "dancer",
+            "negative_prompt": "",
+            "width": 512,
+            "height": 768,
+            "control_strength": 0.75,
+            "steps": 9,
+            "seed": 42,
+            "gpu_id": 0,
+        },
+    }
+
+    command = build_ncnn_command(
+        workspace_tmp_path / "zimage.exe",
+        workspace_tmp_path,
+        job,
+    )
+
+    assert command[command.index("-c") + 1].endswith("control.png")
+    assert command[command.index("-w") + 1] == "0.75"
+    assert command[command.index("-s") + 1] == "512,768"
+    assert command[command.index("-o") + 1].endswith("final.png")
+
+
 def test_executor_resolves_only_job_directories_below_data_root(workspace_tmp_path):
     executor = NcnnExecutor(
         workspace_tmp_path / "zimage.exe",

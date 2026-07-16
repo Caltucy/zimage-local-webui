@@ -4,8 +4,9 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from app.auth import save_password_config
-from app.config import Settings
+from app.config import CONTROL_MODEL_FILES, Settings
 from app.main import create_app
+from app.pose import JOINT_NAMES
 
 
 class DummyRunner:
@@ -47,6 +48,49 @@ def login(client):
     response = client.post("/api/auth/login", json={"password": "test-password"})
     assert response.status_code == 200
     assert response.cookies.get("zimage_session")
+
+
+def install_controlnet(settings):
+    settings.control_model_dir.mkdir(parents=True)
+    for name in CONTROL_MODEL_FILES:
+        (settings.control_model_dir / name).write_bytes(b"model")
+
+
+def valid_pose_request():
+    joints = {name: {"x": 0.5, "y": 0.5} for name in JOINT_NAMES}
+    joints.update(
+        {
+            "nose": {"x": 0.50, "y": 0.15},
+            "neck": {"x": 0.50, "y": 0.24},
+            "right_shoulder": {"x": 0.42, "y": 0.27},
+            "right_elbow": {"x": 0.36, "y": 0.40},
+            "right_wrist": {"x": 0.32, "y": 0.53},
+            "left_shoulder": {"x": 0.58, "y": 0.27},
+            "left_elbow": {"x": 0.64, "y": 0.40},
+            "left_wrist": {"x": 0.68, "y": 0.53},
+            "right_hip": {"x": 0.45, "y": 0.52},
+            "right_knee": {"x": 0.43, "y": 0.70},
+            "right_ankle": {"x": 0.42, "y": 0.89},
+            "left_hip": {"x": 0.55, "y": 0.52},
+            "left_knee": {"x": 0.57, "y": 0.70},
+            "left_ankle": {"x": 0.58, "y": 0.89},
+            "right_eye": {"x": 0.48, "y": 0.14},
+            "left_eye": {"x": 0.52, "y": 0.14},
+            "right_ear": {"x": 0.46, "y": 0.15},
+            "left_ear": {"x": 0.54, "y": 0.15},
+        }
+    )
+    return {
+        "pose": {"version": 1, "skeleton": "coco18", "joints": joints},
+        "prompt": "a dancer",
+        "negative_prompt": "",
+        "width": 512,
+        "height": 768,
+        "control_strength": 0.75,
+        "seed": 42,
+        "steps": 9,
+        "gpu_id": 0,
+    }
 
 
 def test_authentication_is_required_and_login_sets_session_cookie(workspace_tmp_path):
@@ -182,6 +226,105 @@ def test_submit_outpaint_rejects_zero_expansion_and_unsafe_output(workspace_tmp_
         )
         assert excessive.status_code == 422
         assert runner.wake_count == 0
+
+
+def test_pose_status_and_submission_require_controlnet_runtime(workspace_tmp_path):
+    client, _, runner = make_client(workspace_tmp_path)
+    with client:
+        login(client)
+        assert client.get("/api/status").json()["controlnet_ready"] is False
+
+        response = client.post("/api/jobs/pose", json=valid_pose_request())
+
+        assert response.status_code == 503
+        assert "z_image_control_refiner.ncnn.bin" in response.json()["detail"]
+        assert runner.wake_count == 0
+
+
+def test_submit_pose_saves_editable_pose_and_control_image(workspace_tmp_path):
+    client, settings, runner = make_client(workspace_tmp_path)
+    install_controlnet(settings)
+    with client:
+        login(client)
+        assert client.get("/api/status").json()["controlnet_ready"] is True
+
+        response = client.post("/api/jobs/pose", json=valid_pose_request())
+
+        assert response.status_code == 202
+        job = response.json()
+        job_dir = settings.data_dir / job["directory"]
+        assert job["kind"] == "pose"
+        assert (job_dir / "pose.json").is_file()
+        assert (job_dir / "control.png").is_file()
+        with Image.open(job_dir / "control.png") as control:
+            assert control.mode == "RGB"
+            assert control.size == (512, 768)
+        assert client.get(f"/api/jobs/{job['id']}/pose").json()["skeleton"] == "coco18"
+        assert (
+            client.get(f"/api/jobs/{job['id']}/files/control").headers["content-type"]
+            == "image/png"
+        )
+        assert runner.wake_count == 1
+
+        client.post("/api/auth/logout")
+        assert client.get(f"/api/jobs/{job['id']}/pose").status_code == 401
+        assert client.get(f"/api/jobs/{job['id']}/files/control").status_code == 401
+
+
+def test_submit_pose_rejects_invalid_data_without_queueing(workspace_tmp_path):
+    client, settings, runner = make_client(workspace_tmp_path)
+    install_controlnet(settings)
+    with client:
+        login(client)
+        missing_joint = valid_pose_request()
+        del missing_joint["pose"]["joints"]["nose"]
+        assert client.post("/api/jobs/pose", json=missing_joint).status_code == 422
+
+        bad_strength = valid_pose_request()
+        bad_strength["control_strength"] = 1.6
+        assert client.post("/api/jobs/pose", json=bad_strength).status_code == 422
+
+        bad_size = valid_pose_request()
+        bad_size["width"] = 513
+        assert client.post("/api/jobs/pose", json=bad_size).status_code == 422
+
+        assert client.app.state.database.list_jobs() == []
+        assert list(settings.jobs_dir.iterdir()) == []
+        assert runner.wake_count == 0
+
+
+def test_pose_render_failure_cleans_directory_and_does_not_queue(
+    workspace_tmp_path, monkeypatch
+):
+    import app.main as main_module
+
+    client, settings, runner = make_client(workspace_tmp_path)
+    install_controlnet(settings)
+
+    def fail_render(*_args, **_kwargs):
+        raise RuntimeError("render failed")
+
+    monkeypatch.setattr(main_module, "render_pose", fail_render, raising=False)
+    with client:
+        login(client)
+        response = client.post("/api/jobs/pose", json=valid_pose_request())
+
+        assert response.status_code == 500
+        assert client.app.state.database.list_jobs() == []
+        assert list(settings.jobs_dir.iterdir()) == []
+        assert runner.wake_count == 0
+
+
+def test_pose_document_endpoint_rejects_non_pose_jobs(workspace_tmp_path):
+    client, _, _ = make_client(workspace_tmp_path)
+    with client:
+        login(client)
+        text = client.post(
+            "/api/jobs/text",
+            json={"prompt": "quiet garden", "width": 512, "height": 512},
+        ).json()
+
+        assert client.get(f"/api/jobs/{text['id']}/pose").status_code == 404
 
 
 def test_history_delete_removes_database_row_and_job_files(workspace_tmp_path):

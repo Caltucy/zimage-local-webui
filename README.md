@@ -83,6 +83,25 @@ Windows 防火墙首次询问时，建议只允许专用网络。
 
 Mask 使用白色表示重绘、黑色表示保留。网页内部使用透明区域显示保留范围，导出时会转换为 ncnn 所需的黑白 Mask。
 
+## 姿势控制
+
+“姿势控制”页面提供单人 COCO-18 骨架编辑器。拖动关节点或整体移动、缩放、镜像骨架后，服务端会保存可编辑的 `pose.json`，并渲染与输出尺寸一致的 `control.png`，再调用 ncnn ControlNet。
+
+ControlNet 模型目录必须和 `z-image-turbo` 同级：
+
+```text
+zimage-ncnn-vulkan-20260626-windows/
+├── zimage-ncnn-vulkan.exe
+├── z-image-turbo/
+└── z-image-control/
+    ├── z_image_control_refiner.ncnn.bin
+    ├── z_image_control_refiner.ncnn.param
+    ├── z_image_control_unified.ncnn.bin
+    └── z_image_control_unified.ncnn.param
+```
+
+控制强度默认值为 `0.75`。姿势控制只约束身体结构和头部方向，不保证人物身份或人脸一致。
+
 ## 测试
 
 安装开发依赖并运行测试：
@@ -90,6 +109,8 @@ Mask 使用白色表示重绘、黑色表示保留。网页内部使用透明区
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 .\.venv\Scripts\python.exe -m pytest -q
+node --test tests_js/pose-editor.test.cjs
+node --check static/pose-editor.js
 node --check static/app.js
 ```
 

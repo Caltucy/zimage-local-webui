@@ -44,6 +44,15 @@ def test_delete_job_returns_its_directory(workspace_tmp_path):
     assert database.get_job("job-3") is None
 
 
+def test_new_database_accepts_pose_jobs(workspace_tmp_path):
+    database = Database(workspace_tmp_path / "zimage.db")
+    database.initialize()
+
+    pose = database.create_job("pose", {"prompt": "standing"}, "job-pose")
+
+    assert pose["kind"] == "pose"
+
+
 def test_initialize_migrates_legacy_job_kinds_without_losing_rows(workspace_tmp_path):
     path = workspace_tmp_path / "legacy.db"
     now = datetime(2026, 7, 16, tzinfo=timezone.utc).isoformat()
@@ -85,12 +94,15 @@ def test_initialize_migrates_legacy_job_kinds_without_losing_rows(workspace_tmp_
     database.initialize()
     database.initialize()
     outpaint = database.create_job("outpaint", {"prompt": "extend"}, "job-outpaint")
+    pose = database.create_job("pose", {"prompt": "standing"}, "job-pose")
 
     assert {job["id"] for job in database.list_jobs()} == {
         "job-text",
         "job-inpaint",
         "job-outpaint",
+        "job-pose",
     }
     assert outpaint["kind"] == "outpaint"
+    assert pose["kind"] == "pose"
     with sqlite3.connect(path) as connection:
         assert connection.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 1
